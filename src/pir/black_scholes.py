@@ -1,6 +1,52 @@
 # src/pir/black_scholes.py
 import numpy as np
 from scipy.stats import norm
+from pir.brownian import Brownian_path
+
+# formule du prix d'un actif non risqué
+def risk_free_asset(S_zero, T, n, r):
+    dt = T/n
+    S = np.zeros(n+1)
+    S[0] = S_zero
+    for i in range(1,n+1):
+        S[i] = S[0] * np.exp(r * i *  dt)
+    return S
+
+# formule du prix d'un actif risqué
+def prix_actif_risque(S_zero, T, n, tendance, taux_interet, sigma):
+    dt = T/n
+    S = np.zeros(n+1)
+    S_tilde = np.zeros(n+1)
+    S[0] = S_zero
+    S_tilde[0] = S_zero
+    brownian = Brownian_path(T,n) 
+    for i in range(1,n+1):
+        S[i] = S[0] * np.exp((tendance - 0.5 * sigma**2) * i * dt + sigma * brownian[i])
+    for i in range(1,n+1):
+        S_tilde[i] = S_tilde[0] * np.exp((tendance - taux_interet - 0.5 * sigma**2) * i * dt + sigma * brownian[i])
+    return S,S_tilde
+
+# calcul de l'actif risqué
+def bs_q(r, sigma, T, n, S_zero): 
+    dt = T / n
+    S_q = np.zeros(n + 1)
+    S_q[0] = S_zero
+    brownian = Brownian_path(T, n) 
+    for i in range(1, n + 1):
+        S_q[i] = S_q[0] * np.exp((r - 0.5 * sigma**2) * i * dt + sigma * brownian[i])
+    return S_q
+
+def mc_call_pricer(K, T, n, r, sigma, S_zero, n_plot, N_sim=10_000):
+    payoffs = np.zeros(N_sim)
+    paths_plot = []
+    for i in range(N_sim):
+        S = bs_q(r,sigma,T,n,S_zero)
+        payoffs[i] = np.maximum(S[-1] - K, 0.0)
+        if i < n_plot:
+            paths_plot.append(S)
+    prix_mc = np.exp(-r * T) * np.mean(payoffs)
+    erreur_std = np.exp(-r * T) * np.std(payoffs, ddof=1) / np.sqrt(N_sim)
+    return prix_mc, 1.96 * erreur_std, np.array(paths_plot)
 
 # formule fermée de BS
 def bs_call(S0, K, r, sigma, T):
