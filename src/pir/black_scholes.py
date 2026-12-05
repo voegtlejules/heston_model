@@ -48,12 +48,19 @@ def mc_call_pricer(K, T, n, r, sigma, S_zero, n_plot, N_sim=10_000):
     erreur_std = np.exp(-r * T) * np.std(payoffs, ddof=1) / np.sqrt(N_sim)
     return prix_mc, 1.96 * erreur_std, np.array(paths_plot)
 
-# formule fermée de BS
+# formule fermée de BS pour un call européen
 def bs_call(S0, K, r, sigma, T):
     """Black-Scholes closed-form price of a European call, Eq. (24) at t = 0."""
     d1 = (np.log(S0 / K) + (r + 0.5 * sigma**2) * T) / (sigma * np.sqrt(T))
     d2 = d1 - sigma * np.sqrt(T)
     return S0 * norm.cdf(d1) - K * np.exp(-r * T) * norm.cdf(d2)
+
+# formule fermée de BS pour un put européen
+def bs_put(S0, K, r, sigma, T):
+    """Black-Scholes closed-form price of a European put"""
+    d1 = (np.log(S0 / K) + (r + 0.5 * sigma**2) * T) / (sigma * np.sqrt(T))
+    d2 = d1 - sigma * np.sqrt(T)
+    return K * np.exp(-r * T) * norm.cdf(-d2) - S0 * norm.cdf(-d1)
 
 # approche monte carlo pour BS
 def mc_call(S0, K, r, sigma, T, N, rng):
