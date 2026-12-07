@@ -72,3 +72,18 @@ def mc_call(S0, K, r, sigma, T, N, rng):
     ST = S0 * np.exp((r - 0.5 * sigma**2) * T + sigma * np.sqrt(T) * Z)
     payoff = np.exp(-r * T) * np.maximum(ST - K, 0.0)
     return payoff.mean(), 1.96 * payoff.std(ddof=1) / np.sqrt(N)
+
+from scipy.optimize import brentq
+
+# computing of the implied volatility of an asset under the BS model for a european call
+def implied_vol(price, S0, K, r, T, kind="call"):
+    """Invert the Black-Scholes formula in sigma with Brent's method.
+
+    Returns NaN if the price is outside the no-arbitrage bounds (no solution).
+    """
+    pricer = bs_call if kind == "call" else bs_put
+    f = lambda sigma: pricer(S0, K, r, sigma, T) - price
+    try:
+        return brentq(f, 1e-4, 5.0)
+    except ValueError:
+        return np.nan
