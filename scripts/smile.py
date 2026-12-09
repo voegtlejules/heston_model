@@ -16,6 +16,10 @@ from pathlib import Path
 from pir.market_data import download_snapshot, load_snapshot, snapshot_folder
 from pir.paths import FIGURES, PROCESSED
 from pir.smile import clean, compute_smiles, plot_smiles
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.interpolate import griddata
+from scipy.interpolate import interp1d
 
 
 def get_snapshot(ticker, snapshot, refresh, min_days, max_days):
@@ -27,6 +31,101 @@ def get_snapshot(ticker, snapshot, refresh, min_days, max_days):
         print(f"Using today's saved snapshot: {today_folder}")
         return today_folder
     return download_snapshot(ticker, min_days, max_days)
+
+def plot_vol_surface(smiles, meta, fig_path):
+    S0 = meta["spot"]
+    x = np.log(smiles["strike"].values / S0)  
+    y = smiles["days"].values / 365.0         
+    z = smiles["iv"].values * 100.0          
+
+    xi = np.linspace(np.percentile(x, 2), np.percentile(x, 98), 60)
+    yi = np.linspace(y.min(), y.max(), 40)
+    X, Y = np.meshgrid(xi, yi)
+
+    Z = griddata((x, y), z, (X, Y), method="linear")
+
+    fig = plt.figure(figsize=(11, 7))
+    ax = fig.add_subplot(111, projection="3d")
+
+    surf = ax.plot_surface(
+        X, Y, Z,
+        cmap="viridis",
+        edgecolor="none",
+        alpha=0.9,
+        antialiased=True,
+    )
+
+    ax.scatter(x, y, z, color="black", s=6, alpha=0.35, label="Quotes marché")
+
+    ax.set_title(f"Surface de volatilité implicite — {meta.get('ticker', '^SPX')} ($S_0 = {S0:.2f}$)")
+    ax.set_xlabel("Log-moneyness $\\ln(K/S_0)$")
+    ax.set_ylabel("Maturité $T$ (années)")
+    ax.set_zlabel("Volatilité implicite $\\sigma_{\\mathrm{imp}}$ (%)")
+
+    ax.view_init(elev=25, azim=-130)
+
+    fig.colorbar(surf, shrink=0.55, aspect=12, pad=0.1, label="IV (%)")
+    plt.tight_layout()
+    plt.savefig(fig_path, dpi=300)
+    plt.close(fig)
+
+def plot_vol_surface2(smiles, meta, fig_path):
+    S0 = meta["spot"]
+    df = smiles.copy()
+    df["logm"] = np.log(df["strike"] / S0)
+    df["T"] = df["days"] / 365.0
+    df["iv_pct"] = df["iv"] * 100.0
+
+    # 1. On garde les maturités >= 7 jours et une fenêtre propre autour de ATM
+    df = df[(df["days"] >= 7) & (df["logm"] >= -0.20) & (df["logm"] <= 0.08)]
+
+    k_grid = np.linspace(-0.18, 0.06, 60)
+    maturities = []
+    iv_rows = []
+
+    for T_val, group in df.groupby("T"):
+        group = group.sort_values("logm").drop_duplicates("logm")
+        if len(group) >= 8 and group["logm"].min() <= -0.10 and group["logm"].max() >= 0.02:
+            f_interp = interp1d(
+                group["logm"], group["iv_pct"],
+                kind="linear", bounds_error=False, fill_value="extrapolate"
+            )
+            maturities.append(T_val)
+            iv_rows.append(f_interp(k_grid))
+
+    print(f"Surface 3D : {len(maturities)} maturités retenues.")
+
+    T_grid = np.array(maturities)
+    K_mesh, T_mesh = np.meshgrid(k_grid, T_grid)
+    Z_mesh = np.array(iv_rows)
+
+    fig = plt.figure(figsize=(11, 7))
+    ax = fig.add_subplot(111, projection="3d")
+
+    surf = ax.plot_surface(
+        K_mesh, T_mesh, Z_mesh,
+        cmap="viridis",
+        edgecolor="k",
+        linewidth=0.15,
+        alpha=0.92,
+        antialiased=True,
+    )
+
+    ax.set_title(f"Implied Volatility Surface — {meta.get('ticker', '^SPX')} ($S_0 = {S0:.2f}$)", pad=15)
+    ax.set_xlabel("Log-moneyness $\\ln(K/S_0)$", labelpad=10)
+    ax.set_ylabel("Maturity $T$ (years)", labelpad=10)
+    ax.set_zlabel("Implied Volatility $\\sigma_{\\mathrm{imp}}$ (%)", labelpad=8)
+
+    ax.view_init(elev=28, azim=-55)
+
+    ax.xaxis.pane.fill = False
+    ax.yaxis.pane.fill = False
+    ax.zaxis.pane.fill = False
+
+    fig.colorbar(surf, shrink=0.55, aspect=14, pad=0.08, label="IV (%)")
+    plt.tight_layout()
+    plt.savefig(fig_path, dpi=300)
+    plt.close(fig)
 
 
 if __name__ == "__main__":
@@ -77,6 +176,9 @@ if __name__ == "__main__":
     smiles.to_csv(PROCESSED / f"smiles_{folder.name}.csv", index=False)
     fig_path = FIGURES / f"smile_{folder.name}_{args.x}.png"
     plot_smiles(smiles, meta, args.n_smiles, fig_path, x=args.x)
+    surf_path = FIGURES / f"surface_{folder.name}.png"
+    plot_vol_surface2(smiles, meta, surf_path)
+    print(f"Surface: {surf_path}")
 
     print(
         f"{len(chain)} quotes -> {len(cleaned)} after cleaning -> "
