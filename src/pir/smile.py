@@ -4,6 +4,8 @@ import math
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from scipy.optimize import least_squares
+from matplotlib.patches import Patch
 
 from pir.black_scholes import implied_vol
 
@@ -120,4 +122,106 @@ def plot_smiles(smiles, meta, n_smiles, out_path, x="strike"):
     fig.suptitle(f"{meta['ticker'].lstrip('^')} implied volatility smiles, {meta['date']}")
     fig.tight_layout()
     fig.savefig(out_path, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+def svi_total_variance(k, a, b, rho, m, sigma):
+    """Raw SVI total implied variance w(k) = sigma_imp(k)^2 T (Gatheral, 2004).
+
+    a: level, b: slope of the wings, rho: asymmetry, m: horizontal shift,
+    sigma: curvature at the money.
+    """
+    return a + b * (rho * (k - m) + np.sqrt((k - m) ** 2 + sigma**2))
+
+
+def fit_svi(k, w):
+    """Least-squares fit of one raw SVI slice to total variances w observed at log-moneyness k.
+
+    The bounds a >= 0, b >= 0, |rho| < 1 guarantee w >= 0 everywhere.
+    """
+    x0 = [0.5 * w.min(), 0.1, -0.5, 0.0, 0.1]
+    lower = [0.0, 0.0, -0.999, -1.0, 1e-4]
+    upper = [w.max(), 5.0, 0.999, 1.0, 2.0]
+    res = least_squares(lambda p: svi_total_variance(k, *p) - w, x0, bounds=(lower, upper))
+    return res.x
+
+
+def svi_surface(smiles, k_grid, n_T=40, min_days=7, min_points=8):
+    """Smooth implied volatility surface on a (T, k) grid.
+
+    One SVI fit per maturity, then total variance interpolated linearly in T at fixed
+    log-moneyness (variance, not volatility, accumulates with time).
+    Returns T_grid, iv_grid of shape (n_T, len(k_grid)), and the fitted maturities.
+    """
+    T_fit, W_fit = [], []
+    for days, s in smiles[smiles.days >= min_days].groupby("days"):
+        if len(s) < min_points:
+            continue
+        T = days / 365
+        k, iv = s.log_moneyness.to_numpy(), s.iv.to_numpy()
+        p = fit_svi(k, iv**2 * T)
+        rmse = np.sqrt(np.mean((np.sqrt(svi_total_variance(k, *p) / T) - iv) ** 2))
+        print(f"SVI T = {days:4d} d: {len(s):4d} quotes, RMSE = {100 * rmse:.2f} vol points")
+        T_fit.append(T)
+        W_fit.append(svi_total_variance(k_grid, *p))
+    T_fit, W_fit = np.array(T_fit), np.array(W_fit)
+    if len(T_fit) < 2:
+        raise RuntimeError("Need at least two fitted maturities to build a surface")
+    if np.any(np.diff(W_fit, axis=0) < 0):
+        print("Warning: total variance decreases with T somewhere (calendar arbitrage in the fit)")
+
+    T_grid = np.linspace(T_fit[0], T_fit[-1], n_T)
+    W_grid = np.column_stack(
+        [np.interp(T_grid, T_fit, W_fit[:, j]) for j in range(len(k_grid))]
+    )
+    return T_grid, np.sqrt(W_grid / T_grid[:, None]), T_fit
+
+
+def plot_vol_surface(smiles, meta, out_path, k_range=(-0.18, 0.06), min_days=7, sigma_hist=None):
+    """3D implied volatility surface (SVI-smoothed), with market quotes and, optionally,
+    the flat Black-Scholes level given by the historical volatility."""
+    S0 = meta["spot"]
+    k_grid = np.linspace(*k_range, 60)
+    T_grid, iv_grid, _ = svi_surface(smiles, k_grid, min_days=min_days)
+    K_mesh, T_mesh = np.meshgrid(k_grid, T_grid)
+    Z = 100 * iv_grid
+
+    fig = plt.figure(figsize=(11, 7))
+    ax = fig.add_subplot(111, projection="3d")
+    surf = ax.plot_surface(
+        K_mesh, T_mesh, Z,
+        cmap="viridis",
+        edgecolor="k",
+        linewidth=0.15,
+        alpha=0.92,
+        antialiased=True,
+    )
+
+    # market quotes
+    q = smiles[(smiles.days >= min_days) & smiles.log_moneyness.between(*k_range)]
+    ax.scatter(q.log_moneyness, q.days / 365, 100 * q.iv, color="black", s=4, alpha=0.3)
+
+    # Black-Scholes with historical volatility: one flat level for every K and T
+    if sigma_hist is not None:
+        z_bs = 100 * sigma_hist
+        ax.plot_surface(K_mesh, T_mesh, np.full_like(Z, z_bs),
+                        color="red", alpha=0.25, edgecolor="none")
+        # where market and Black-Scholes agree: intersection of the two surfaces
+        ax.contour(K_mesh, T_mesh, Z, levels=[z_bs], colors="red", linewidths=2)
+        ax.legend(handles=[Patch(color="red", alpha=0.4,
+                                 label=f"Black–Scholes, historical vol = {z_bs:.1f}%")],
+                  loc="upper right")
+
+    ax.set_title(f"Implied Volatility Surface — {meta.get('ticker', '^SPX')} ($S_0 = {S0:.2f}$)", pad=15)
+    ax.set_xlabel(r"Log-moneyness $\ln(K/F)$", labelpad=10)
+    ax.set_ylabel("Maturity $T$ (years)", labelpad=10)
+    ax.set_zlabel(r"Implied Volatility $\sigma_{\mathrm{imp}}$ (%)", labelpad=8)
+
+    ax.view_init(elev=20, azim=-65)
+
+    ax.xaxis.pane.fill = False
+    ax.yaxis.pane.fill = False
+    ax.zaxis.pane.fill = False
+
+    fig.colorbar(surf, shrink=0.55, aspect=14, pad=0.08, label="IV (%)")
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
     plt.close(fig)

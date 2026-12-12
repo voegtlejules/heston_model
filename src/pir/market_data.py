@@ -10,6 +10,7 @@ import json
 import math
 from datetime import date, datetime
 from pathlib import Path
+import numpy as np
 
 import pandas as pd
 import yfinance as yf
@@ -82,3 +83,22 @@ def load_snapshot(folder):
     chain = pd.read_csv(folder / "chain.csv")
     meta = json.loads((folder / "meta.json").read_text())
     return chain, meta
+
+def historical_vol(folder, ticker, date, window=252):
+    """Annualised historical volatility: std of daily log-returns x sqrt(252),
+    over the `window` trading days ending at the snapshot date.
+
+    The closing prices are cached in folder/history.csv, so that the figure can be
+    reproduced later from exactly the same data.
+    """
+    path = Path(folder) / "history.csv"
+    if path.exists():
+        close = pd.read_csv(path, index_col=0)["Close"]
+    else:
+        end = pd.Timestamp(date) + pd.Timedelta(days=1)  # yfinance's end date is exclusive
+        start = end - pd.Timedelta(days=int(window * 1.6))  # calendar days covering `window` sessions
+        close = yf.Ticker(ticker).history(start=start, end=end)["Close"]
+        close.to_frame("Close").to_csv(path)
+    log_ret = np.log(close.to_numpy())
+    log_ret = np.diff(log_ret)[-window:]
+    return float(log_ret.std(ddof=1) * np.sqrt(252))
