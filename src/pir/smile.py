@@ -5,7 +5,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy.optimize import least_squares
-from matplotlib.patches import Patch
 
 from pir.black_scholes import implied_vol
 
@@ -176,19 +175,17 @@ def svi_surface(smiles, k_grid, n_T=40, min_days=7, min_points=8):
     return T_grid, np.sqrt(W_grid / T_grid[:, None]), T_fit
 
 
-def plot_vol_surface(smiles, meta, out_path, k_range=(-0.18, 0.06), min_days=7, sigma_hist=None):
-    """3D implied volatility surface (SVI-smoothed), with market quotes and, optionally,
-    the flat Black-Scholes level given by the historical volatility."""
+def plot_vol_surface(smiles, meta, out_path, k_range=(-0.18, 0.06), min_days=7):
+    """3D implied volatility surface (SVI-smoothed), same layout as the original figure."""
     S0 = meta["spot"]
     k_grid = np.linspace(*k_range, 60)
     T_grid, iv_grid, _ = svi_surface(smiles, k_grid, min_days=min_days)
     K_mesh, T_mesh = np.meshgrid(k_grid, T_grid)
-    Z = 100 * iv_grid
 
     fig = plt.figure(figsize=(11, 7))
     ax = fig.add_subplot(111, projection="3d")
     surf = ax.plot_surface(
-        K_mesh, T_mesh, Z,
+        K_mesh, T_mesh, 100 * iv_grid,
         cmap="viridis",
         edgecolor="k",
         linewidth=0.15,
@@ -196,22 +193,7 @@ def plot_vol_surface(smiles, meta, out_path, k_range=(-0.18, 0.06), min_days=7, 
         antialiased=True,
     )
 
-    # market quotes
-    q = smiles[(smiles.days >= min_days) & smiles.log_moneyness.between(*k_range)]
-    ax.scatter(q.log_moneyness, q.days / 365, 100 * q.iv, color="black", s=4, alpha=0.3)
-
-    # Black-Scholes with historical volatility: one flat level for every K and T
-    if sigma_hist is not None:
-        z_bs = 100 * sigma_hist
-        ax.plot_surface(K_mesh, T_mesh, np.full_like(Z, z_bs),
-                        color="red", alpha=0.25, edgecolor="none")
-        # where market and Black-Scholes agree: intersection of the two surfaces
-        ax.contour(K_mesh, T_mesh, Z, levels=[z_bs], colors="red", linewidths=2)
-        ax.legend(handles=[Patch(color="red", alpha=0.4,
-                                 label=f"Black–Scholes, historical vol = {z_bs:.1f}%")],
-                  loc="upper right")
-
-    ax.set_title(f"Implied Volatility Surface — {meta.get('ticker', '^SPX')} ($S_0 = {S0:.2f}$)", pad=15)
+    ax.set_title("Implied Volatility Surface")
     ax.set_xlabel(r"Log-moneyness $\ln(K/F)$", labelpad=10)
     ax.set_ylabel("Maturity $T$ (years)", labelpad=10)
     ax.set_zlabel(r"Implied Volatility $\sigma_{\mathrm{imp}}$ (%)", labelpad=8)

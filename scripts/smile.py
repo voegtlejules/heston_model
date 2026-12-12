@@ -13,9 +13,10 @@ figures in the report can be reproduced later from exactly the same prices.
 import argparse
 from pathlib import Path
 
+from pir.market_data import download_snapshot, load_snapshot, snapshot_folder
 from pir.paths import FIGURES, PROCESSED
 from pir.smile import clean, compute_smiles, plot_smiles, plot_vol_surface
-from pir.market_data import download_snapshot, historical_vol, load_snapshot, snapshot_folder
+
 
 def get_snapshot(ticker, snapshot, refresh, min_days, max_days):
     """Saved snapshot if given or already downloaded today, otherwise a new download."""
@@ -89,9 +90,6 @@ if __name__ == "__main__":
     plot_smiles(smiles, meta, args.n_smiles, fig_path, x=args.x)
     print(f"Smiles: {fig_path}")
 
-    sigma_hist = historical_vol(folder, args.ticker, meta["date"])
-    print(f"Historical volatility (1 year): {100 * sigma_hist:.2f}%")
-
     surf_path = FIGURES / f"surface_{folder.name}.png"
-    plot_vol_surface(smiles, meta, surf_path, sigma_hist=sigma_hist)
+    plot_vol_surface(smiles, meta, surf_path)
     print(f"Surface: {surf_path}")
